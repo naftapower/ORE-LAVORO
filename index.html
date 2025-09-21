@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <title>Registro Ore & Straordinari — v4 (iPhone PWA)</title>
+  <style>
+    :root{ --bg:#f7f7fb; --card:#fff; --text:#111; --muted:#666; --primary:#2563eb; --border:#e6e6ee; --ok:#15803d; --warn:#d97706; }
+    *{box-sizing:border-box;}
+    html,body{height:100%;}
+    body{margin:0;font-family: system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,sans-serif;background:var(--bg);color:var(--text);}
+    .container{max-width:1000px;margin:0 auto;padding:12px; padding-bottom: 56px;}
+    h1{margin:8px 0 6px 0;font-size:22px;font-weight:800;}
+    .hint{color:var(--muted);font-size:13px;margin-bottom:8px;}
+    .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;}
+    .group{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+    select, button, input[type="text"], textarea{border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:16px;background:#fff;color:var(--text);-webkit-appearance:none;appearance:none;touch-action:manipulation;}
+    button{cursor:pointer;font-weight:700;}
+    button.primary{background:var(--primary);border-color:var(--primary);color:#fff;}
+    table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden;}
+    thead th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);background:#fafafa;border-bottom:1px solid var(--border);padding:8px;}
+    tbody td{border-bottom:1px solid var(--border);padding:8px;vertical-align:middle;}
+    tfoot td{padding:8px;background:#fcfcfc;font-weight:700;border-top:2px solid var(--border);}
+    .right{text-align:right;}
+    .overtime.pos{color:var(--warn);font-weight:800;}
+    .overtime.zero{color:var(--ok);font-weight:800;}
+    .hide-sm{display:table-cell;}
+    @media(max-width:760px){ .hide-sm{display:none;} }
+    .pwa-tip{position:fixed;left:0;right:0;bottom:0;display:none;gap:8px;align-items:center;justify-content:center;background:#0ea5e9;color:#fff;padding:10px 12px;font-weight:700;z-index:9999;}
+    .pwa-tip button{background:#fff;color:#0ea5e9;border-color:#fff;}
+    @media print{ .toolbar, .hint, .pwa-tip { display:none !important; } body{background:white;} }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>REGISTRO ORE &amp; STRAORDINARI — v4</h1>
+    <div class="hint">iPhone consigliato: <b>Aggiungi alla Home</b> dall'icona Condividi, poi apri l'app dalla Home. Formato ore: <b>7.5</b> o <b>7:30</b>.</div>
+
+    <div class="toolbar" role="region" aria-label="Comandi">
+      <div class="group">
+        <label for="month">Mese</label>
+        <select id="month" aria-label="Mese"></select>
+        <label for="year">Anno</label>
+        <select id="year" aria-label="Anno"></select>
+        <button id="todayBtn">Oggi</button>
+      </div>
+      <div class="group">
+        <button id="exportMonth" class="primary">Esporta PDF</button>
+        <button id="clearMonth">Pulisci mese</button>
+      </div>
+    </div>
+
+    <table id="hoursTable">
+      <thead>
+        <tr>
+          <th class="hide-sm">#</th>
+          <th>Data</th>
+          <th class="hide-sm">Giorno</th>
+          <th>Ore</th>
+          <th>Straord.</th>
+          <th>Cantiere</th>
+          <th class="hide-sm">Note</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+      <tfoot>
+        <tr>
+          <td class="hide-sm"></td>
+          <td colspan="2">Totali mese</td>
+          <td class="right"><span id="totOre">0</span> h</td>
+          <td class="right"><span id="totStra">0</span> h</td>
+          <td colspan="2"></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <div class="pwa-tip" id="a2hsBar">
+    Per un uso migliore su iPhone: <span style="font-weight:900;">Aggiungi alla Home</span> dalla <span style="font-weight:900;">condivisione</span>.
+    <button id="a2hsClose">Ok</button>
+  </div>
+
+<script>
+(function(){
+  if('serviceWorker' in navigator){ navigator.serviceWorker.register('./sw.js').catch(()=>{}); }
+
+  // Mostra un promemoria per Aggiungi alla Home su iPhone (non in standalone)
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const a2hsBar = document.getElementById('a2hsBar');
+  const a2hsClose = document.getElementById('a2hsClose');
+  if(!isStandalone){
+    a2hsBar.style.display = 'flex';
+    a2hsClose.addEventListener('click', ()=> a2hsBar.style.display='none', {passive:true});
+  }
+
+  const STD = 8;
+  const $ = (s)=>document.querySelector(s);
+  const pad = (n)=>String(n).padStart(2,'0');
+  const fmt = (d)=> d.toLocaleDateString('it-IT',{year:'numeric',month:'2-digit',day:'2-digit'});
+  const dayName = (d)=> d.toLocaleDateString('it-IT',{weekday:'long'});
+  const key = (d)=>`orelog|${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+
+  function parseHours(v){
+    if(v==null) return 0;
+    v = String(v).trim();
+    if(!v) return 0;
+    v = v.replace(',', '.');
+    if(v.indexOf(':') !== -1){
+      const [h,m='0'] = v.split(':');
+      const hh = parseInt(h,10)||0;
+      const mm = parseInt(m,10)||0;
+      return Math.max(0, hh + mm/60);
+    }
+    const f = parseFloat(v);
+    return isNaN(f) ? 0 : Math.max(0, f);
+  }
+  function r2(n){ return Math.round(n*100)/100; }
+
+  function load(d){
+    try{
+      const raw = localStorage.getItem(key(d));
+      if(!raw) return {ore:'', site:'', note:''};
+      return JSON.parse(raw);
+    }catch(e){ return {ore:'', site:'', note:''}; }
+  }
+  function save(d, obj){
+    try{ localStorage.setItem(key(d), JSON.stringify(obj)); }catch(e){}
+  }
+  function clearMonth(y,m){
+    const days = new Date(y, m+1, 0).getDate();
+    for(let i=1;i<=days;i++){ localStorage.removeItem(`orelog|${y}-${pad(m+1)}-${pad(i)}`); }
+  }
+
+  const monthSel = $('#month');
+  const yearSel = $('#year');
+  const tbody = $('#tbody');
+  const totOre = $('#totOre');
+  const totStra = $('#totStra');
+
+  function fillSelectors(){
+    monthSel.innerHTML='';
+    for(let m=0;m<12;m++){
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = new Date(2025,m,1).toLocaleDateString('it-IT',{month:'long'}).toUpperCase();
+      monthSel.appendChild(opt);
+    }
+    yearSel.innerHTML='';
+    const nowY = new Date().getFullYear();
+    for(let y=nowY-10;y<=nowY+25;y++){
+      const opt = document.createElement('option');
+      opt.value = y; opt.textContent = y;
+      yearSel.appendChild(opt);
+    }
+  }
+
+  function buildRow(date, idx){
+    const tr = document.createElement('tr');
+
+    const tdIdx = document.createElement('td'); tdIdx.className='hide-sm'; tdIdx.textContent=idx;
+    const tdData = document.createElement('td'); tdData.textContent = fmt(date);
+    const tdDay = document.createElement('td'); tdDay.className='hide-sm'; tdDay.textContent = dayName(date);
+
+    const tdOre = document.createElement('td');
+    const inOre = document.createElement('input');
+    inOre.type = 'text'; inOre.autocomplete='off'; inOre.inputMode='decimal'; inOre.placeholder='7.5 o 7:30';
+    tdOre.appendChild(inOre);
+
+    const tdStra = document.createElement('td'); tdStra.className='right overtime zero'; tdStra.textContent='0';
+
+    const tdSite = document.createElement('td');
+    const inSite = document.createElement('input'); inSite.type='text'; inSite.autocomplete='off'; inSite.placeholder='Cantiere';
+    tdSite.appendChild(inSite);
+
+    const tdNote = document.createElement('td'); tdNote.className='hide-sm';
+    const ta = document.createElement('textarea'); ta.placeholder='Attività, dettagli...'; ta.autocomplete='off';
+    tdNote.appendChild(ta);
+
+    tr.append(tdIdx, tdData, tdDay, tdOre, tdStra, tdSite, tdNote);
+
+    const data = load(date);
+    inOre.value = data.ore || '';
+    inSite.value = data.site || '';
+    ta.value = data.note || '';
+
+    const upd = ()=>{
+      const o = parseHours(inOre.value);
+      const s = Math.max(0, o - STD);
+      tdStra.textContent = r2(s);
+      tdStra.classList.toggle('pos', s>0);
+      tdStra.classList.toggle('zero', !(s>0));
+      save(date, {ore: inOre.value, site: inSite.value, note: ta.value});
+      updateTotals(date.getFullYear(), date.getMonth());
+    };
+    inOre.addEventListener('input', upd, {passive:true});
+    inSite.addEventListener('input', upd, {passive:true});
+    ta.addEventListener('input', upd, {passive:true});
+
+    // iOS focus nudge
+    [inOre,inSite,ta].forEach(el=>{
+      el.addEventListener('touchend', ()=>{ el.focus(); }, {passive:true});
+    });
+
+    upd();
+    return tr;
+  }
+
+  function buildTable(y,m){
+    tbody.innerHTML='';
+    const days = new Date(y, m+1, 0).getDate();
+    for(let i=1;i<=days;i++){
+      const d = new Date(y,m,i);
+      tbody.appendChild(buildRow(d,i));
+    }
+  }
+
+  function updateTotals(y,m){
+    let sumO=0, sumS=0;
+    const days = new Date(y, m+1, 0).getDate();
+    for(let i=1;i<=days;i++){
+      const d = new Date(y,m,i);
+      const o = parseHours(load(d).ore);
+      sumO += o;
+      sumS += Math.max(0, o-STD);
+    }
+    totOre.textContent = r2(sumO);
+    totStra.textContent = r2(sumS);
+  }
+
+  function exportPDF(){
+    const y = parseInt(yearSel.value,10);
+    const m = parseInt(monthSel.value,10);
+    const days = new Date(y, m+1, 0).getDate();
+    let rows='';
+    let sumO=0,sumS=0;
+    for(let i=1;i<=days;i++){
+      const d=new Date(y,m,i);
+      const v=load(d); const o=parseHours(v.ore); const s=Math.max(0,o-STD);
+      sumO+=o; sumS+=s;
+      rows += '<tr><td>'+pad(i)+'/'+pad(m+1)+'/'+y+'</td><td>'+dayName(d)+'</td><td class="right">'+(o?o.toFixed(2):'')+'</td><td class="right">'+(s?s.toFixed(2):'')+'</td><td>'+ (v.site||'') +'</td><td>'+ (v.note||'') +'</td></tr>';
+    }
+    const monthName = new Date(y,m,1).toLocaleDateString('it-IT',{month:'long'}).toUpperCase();
+    const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>Registro '+monthName+' '+y+'</title>'+
+      '<style>body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:20px;color:#111}table{width:100%;border-collapse:collapse;font-size:12px}th,td{border:1px solid #ddd;padding:6px;vertical-align:top}th{text-transform:uppercase;font-size:10px;background:#f3f4f6;letter-spacing:.06em;text-align:left}.right{text-align:right}tfoot td{font-weight:700;background:#fafafa}@page{margin:16mm;size:A4 portrait}</style>'+
+      '</head><body><h1>Registro ore & straordinari</h1><h2>'+monthName+' '+y+' — 8 ore/giorno</h2>'+
+      '<table><thead><tr><th>Data</th><th>Giorno</th><th>Ore</th><th>Straord.</th><th>Cantiere</th><th>Note</th></tr></thead><tbody>'+rows+'</tbody>'+
+      '<tfoot><tr><td colspan="2">Totali mese</td><td class="right">'+sumO.toFixed(2)+'</td><td class="right">'+sumS.toFixed(2)+'</td><td colspan="2"></td></tr></tfoot></table>'+
+      '<script>window.onload=function(){setTimeout(function(){window.print()},150)}<\/script></body></html>';
+
+    let frame = document.getElementById('printFrame');
+    if(!frame){
+      frame = document.createElement('iframe');
+      frame.id='printFrame'; frame.style.position='fixed'; frame.style.right='0'; frame.style.bottom='0';
+      frame.style.width='0'; frame.style.height='0'; frame.style.border='0';
+      document.body.appendChild(frame);
+    }
+    const doc = frame.contentDocument || frame.contentWindow.document;
+    doc.open(); doc.write(html); doc.close();
+    setTimeout(()=>{ if(frame && frame.parentNode) frame.parentNode.removeChild(frame); }, 4000);
+  }
+
+  function init(){
+    fillSelectors();
+    const t = new Date();
+    monthSel.value = String(t.getMonth());
+    yearSel.value = String(t.getFullYear());
+    buildTable(t.getFullYear(), t.getMonth());
+    updateTotals(t.getFullYear(), t.getMonth());
+
+    monthSel.addEventListener('change', ()=>{
+      buildTable(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+      updateTotals(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+    });
+    yearSel.addEventListener('change', ()=>{
+      buildTable(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+      updateTotals(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+    });
+    document.getElementById('todayBtn').addEventListener('click', ()=>{
+      const now = new Date();
+      monthSel.value = String(now.getMonth());
+      yearSel.value = String(now.getFullYear());
+      buildTable(now.getFullYear(), now.getMonth());
+      updateTotals(now.getFullYear(), now.getMonth());
+    });
+    document.getElementById('clearMonth').addEventListener('click', ()=>{
+      if(confirm('Cancellare tutti i dati del mese corrente?')){
+        clearMonth(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+        buildTable(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+        updateTotals(parseInt(yearSel.value,10), parseInt(monthSel.value,10));
+      }
+    });
+    document.getElementById('exportMonth').addEventListener('click', exportPDF, {passive:true});
+  }
+
+  try { init(); } catch(e){ alert('Errore di inizializzazione: ' + e.message); }
+})();
+</script>
+</body>
+</html>
